@@ -1,0 +1,5 @@
+{
+  "name": "Gemini Content Pipeline",
+  "description": "An automated content creation pipeline that uses Gemini for deep research and article synthesis. The application performs a web search for recent information on a topic, generates a research briefing, and then writes a full-length article based on the findings.",
+  "requestFramePermissions": []
+}

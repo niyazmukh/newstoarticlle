@@ -1,0 +1,32 @@
+{
+  "name": "gemini-content-pipeline",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build:constants": "esbuild constants.ts --bundle --platform=node --format=cjs --outfile=server/constants.cjs",
+    "server": "node scripts/start-server.cjs",
+    "find-orphans": "node scripts/find_orphans.cjs",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@google/genai": "^1.24.0",
+    "@mozilla/readability": "^0.6.0",
+    "axios": "^1.13.1",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "jsdom": "^27.0.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "esbuild": "^0.19.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0"
+  }
+}
