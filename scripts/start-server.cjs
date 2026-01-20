@@ -9,18 +9,39 @@ try {
 }
 
 const path = require('path');
-const esbuild = require('esbuild');
+const fs = require('fs');
+const { execSync, spawn } = require('node:child_process');
 
-console.log('[start-server] Building runtime constants with esbuild...');
-esbuild.buildSync({
-  entryPoints: [path.join(process.cwd(), 'constants.ts')],
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  outfile: path.join(process.cwd(), 'server', 'constants.cjs'),
-  logLevel: 'silent'
+console.log('[start-server] Compiling TypeScript server (tsconfig.server.json)...');
+execSync('npx tsc -p tsconfig.server.json', {
+  stdio: 'inherit',
 });
 
-console.log('[start-server] Starting server (server.cjs)...');
-// Require the server; server.cjs will run the app.
-require(path.join(process.cwd(), 'server.cjs'));
+const distDir = path.join(process.cwd(), 'dist', 'server');
+const distEntry = path.join(distDir, 'index.js');
+
+try {
+  fs.writeFileSync(path.join(distDir, 'package.json'), JSON.stringify({ type: 'commonjs' }), 'utf8');
+} catch (error) {
+  console.warn('[start-server] Unable to write dist/server/package.json:', error);
+}
+
+console.log(`[start-server] Starting server (${distEntry})...`);
+const child = spawn(process.execPath, [distEntry], {
+  stdio: 'inherit',
+  env: process.env,
+});
+
+child.on('close', (code, signal) => {
+  if (signal) {
+    console.log(`[start-server] Server process terminated with signal ${signal}`);
+    process.exit(1);
+    return;
+  }
+  process.exit(code ?? 0);
+});
+
+child.on('error', (error) => {
+  console.error('[start-server] Failed to launch server:', error);
+  process.exit(1);
+});

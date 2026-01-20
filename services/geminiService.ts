@@ -1,117 +1,131 @@
-
-import type { RunAgentResponse } from '../types';
+import type {
+  StageEvent,
+  RunAgentSuccessPayload,
+  ArticleGenerationResult,
+  OutlinePayload,
+  StoryCluster,
+  EvidenceItem,
+  ApiConfigResponse,
+} from '../shared/types';
 import { streamSseRequest } from './sseClient';
 
-// Allow overriding the API base from Vite env (VITE_API_BASE). Fallback to localhost for dev.
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE || 'http://localhost:3001/api';
 
-/**
- * The main orchestrator for the new reflective AI agent.
- */
-export const runAdvancedAgent = async (
-  topicQuery: string,
-  onProgress: (message: string) => void,
-  onStage?: (payload: { stage: string; status: string; meta?: any }) => void
-): Promise<RunAgentResponse> => {
-  console.log('🎯 Starting advanced agent pipeline via SSE');
+const isStageEvent = (value: unknown): value is StageEvent => {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    'stage' in value &&
+    'status' in value &&
+    'runId' in value &&
+    'ts' in value,
+  );
+};
 
-  return new Promise((resolve, reject) => {
-    try {
-      const url = `${API_BASE_URL}/run-agent-stream?topicQuery=${encodeURIComponent(topicQuery)}`;
-      const es = new EventSource(url);
+interface RunAgentOptions {
+  topic: string;
+  recencyHours?: number;
+  onStageEvent?: (event: StageEvent<unknown>) => void;
+}
 
-      es.onopen = () => {
-        console.log('SSE connection opened to', url);
-      };
-
-      es.addEventListener('progress', (e: MessageEvent) => {
-        try { onProgress(e.data); } catch (err) { console.warn('progress handler error', err); }
-      });
-
-      es.addEventListener('stage', (e: MessageEvent) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (onStage) onStage(payload);
-        } catch (err) {
-          console.warn('Invalid stage payload', e.data, err);
+export const runUnifiedPipeline = async ({
+  topic,
+  recencyHours,
+  onStageEvent,
+}: RunAgentOptions): Promise<RunAgentSuccessPayload> => {
+  const params = new URLSearchParams();
+  params.set('topic', topic);
+  if (typeof recencyHours === 'number' && Number.isFinite(recencyHours)) {
+    params.set('recencyHours', String(recencyHours));
+  }
+  const url = `${API_BASE_URL}/run-agent-stream?${params.toString()}`;
+  return streamSseRequest<RunAgentSuccessPayload>({
+    url,
+    method: 'GET',
+    mapResult: (event, payload) => {
+      if (event === 'stage-event' && isStageEvent(payload)) {
+        if (payload.stage === 'targetedResearch' && payload.status === 'success') {
+          return payload.data as RunAgentSuccessPayload;
         }
-      });
-
-      es.addEventListener('result', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          es.close();
-          resolve(data);
-        } catch (err) {
-          es.close();
-          reject(new Error('Failed to parse result event'));
-        }
-      });
-
-      es.addEventListener('fatal', (e: MessageEvent) => {
-        try {
-          es.close();
-          const payload = JSON.parse(e.data);
-          reject(new Error(payload.error || 'Agent failed'));
-        } catch (err) {
-          es.close();
-          reject(new Error(e.data || 'Agent failed'));
-        }
-      });
-
-      es.onerror = (err) => {
-        console.error('SSE error', err);
-        try { es.close(); } catch (e) {}
-        reject(new Error('SSE connection error'));
-      };
-    } catch (error) {
-      reject(error as Error);
-    }
+      }
+      return undefined;
+    },
+    onStageEvent: (payload) => {
+      if (onStageEvent && isStageEvent(payload)) {
+        onStageEvent(payload);
+      }
+    },
   });
 };
 
-/**
- * Generates the final article based on the thesis, outline, and targeted research.
- */
-export const generateArticle = async (
-  thesis: string,
-  outline: string[],
-  enrichedBriefing: string
-): Promise<string> => {
-  console.log('📝 Generating article via backend');
+interface GenerateArticlePayload {
+  runId: string;
+  topic: string;
+  outline: OutlinePayload;
+  clusters: StoryCluster[];
+  evidence: EvidenceItem[];
+  recencyHours: number;
+  previousArticle?: string | null;
+}
+
+export const generateArticle = async (payload: GenerateArticlePayload, onStageEvent?: (event: StageEvent<unknown>) => void) => {
   const url = `${API_BASE_URL}/generate-article-stream`;
-  const article = await streamSseRequest<string>({
+  return streamSseRequest<ArticleGenerationResult>({
     url,
-    body: { thesis, outline, enrichedBriefing },
-    mapResult: (event, payload) => {
-      if (event !== 'result') return undefined;
-      if (payload && typeof payload === 'object' && payload !== null && 'article' in payload) {
-        return String((payload as { article?: unknown }).article ?? '');
+    body: payload,
+    mapResult: (event, value) => {
+      if (event === 'stage-event' && isStageEvent(value)) {
+        if (value.stage === 'synthesis' && value.status === 'success') {
+          return value.data as ArticleGenerationResult;
+        }
+        if (value.stage === 'synthesis' && value.status === 'failure') {
+          throw new Error(value.message || 'Article synthesis failed');
+        }
       }
-      return typeof payload === 'string' ? payload : undefined;
+      return undefined;
+    },
+    onStageEvent: (value) => {
+      if (onStageEvent && isStageEvent(value)) {
+        onStageEvent(value);
+      }
     },
   });
-  console.log('✅ Article generated successfully');
-  return article;
 };
 
-/**
- * Generates a structured image prompt based on the final article content.
- */
-export const generateImagePrompt = async (articleContent: string): Promise<string> => {
-  console.log('🎨 Generating image prompt via backend');
+interface ImagePromptPayload {
+  runId: string;
+  article: string;
+}
+
+export const generateImagePrompt = async (payload: ImagePromptPayload, onStageEvent?: (event: StageEvent<unknown>) => void) => {
   const url = `${API_BASE_URL}/generate-image-prompt-stream`;
-  const prompt = await streamSseRequest<string>({
+  return streamSseRequest<{ runId: string; prompt: string }>({
     url,
-    body: { articleContent },
-    mapResult: (event, payload) => {
-      if (event !== 'result') return undefined;
-      if (payload && typeof payload === 'object' && payload !== null && 'prompt' in payload) {
-        return String((payload as { prompt?: unknown }).prompt ?? '');
+    body: { runId: payload.runId, article: payload.article },
+    mapResult: (event, value) => {
+      if (event === 'stage-event' && isStageEvent(value)) {
+        if (value.stage === 'imagePrompt' && value.status === 'success' && value.data) {
+          const data = value.data as { prompt: string; runId: string };
+          return { runId: data.runId ?? payload.runId, prompt: data.prompt };
+        }
+        if (value.stage === 'imagePrompt' && value.status === 'failure') {
+          throw new Error(value.message || 'Image prompt generation failed');
+        }
       }
-      return typeof payload === 'string' ? payload : undefined;
+      return undefined;
+    },
+    onStageEvent: (value) => {
+      if (onStageEvent && isStageEvent(value)) {
+        onStageEvent(value);
+      }
     },
   });
-  console.log('✅ Image prompt generated successfully');
-  return prompt;
+};
+
+export const fetchPublicConfig = async (): Promise<ApiConfigResponse> => {
+  const res = await fetch(`${API_BASE_URL}/config`);
+  if (!res.ok) {
+    throw new Error(`Failed to load public config (${res.status})`);
+  }
+  return res.json();
 };

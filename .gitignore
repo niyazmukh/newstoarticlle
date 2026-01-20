@@ -56,3 +56,5 @@ server/constants.cjs
 
 # Misc
 *.local
+server_output.md
+

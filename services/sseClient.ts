@@ -53,8 +53,8 @@ export interface StreamSseRequestOptions<T> {
   body?: unknown;
   headers?: Record<string, string>;
   mapResult: (event: string, payload: unknown) => T | undefined;
-  onStage?: (payload: unknown) => void;
-  onProgress?: (payload: unknown) => void;
+  onStageEvent?: (payload: unknown) => void;
+  onFatal?: (error: string) => void;
   onEvent?: (event: string, payload: unknown) => void;
 }
 
@@ -86,12 +86,12 @@ export const streamSseRequest = async <T>(options: StreamSseRequestOptions<T>): 
       }
     }
 
-    if (event === 'stage' && options.onStage) {
-      options.onStage(payload);
-    }
-
-    if (event === 'progress' && options.onProgress) {
-      options.onProgress(payload);
+    if (event === 'stage-event' && options.onStageEvent) {
+      try {
+        options.onStageEvent(payload);
+      } catch (error) {
+        // ignore observer errors
+      }
     }
 
     if (event === 'fatal') {
@@ -101,6 +101,13 @@ export const streamSseRequest = async <T>(options: StreamSseRequestOptions<T>): 
           ? String((payload as { error?: unknown }).error)
           : 'Stream reported a fatal error.';
       fatalError = new Error(message || 'Stream reported a fatal error.');
+      if (options.onFatal) {
+        try {
+          options.onFatal(message);
+        } catch (observerError) {
+          // ignore observer failure
+        }
+      }
       return;
     }
 
@@ -161,8 +168,12 @@ export const streamSseRequest = async <T>(options: StreamSseRequestOptions<T>): 
   }
 
   if (result === undefined) {
-    throw new Error('Stream completed without a result event.');
+    throw new Error('Stream completed without delivering a result.');
   }
 
   return result;
 };
+
+
+
+
